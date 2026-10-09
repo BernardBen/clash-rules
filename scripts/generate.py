@@ -239,6 +239,82 @@ ipv6 = false
 
 
 # ---------------------------------------------------------------------------
+# Shadowrocket 订阅引用版 (rules.conf)
+# 策略组直接引用小火箭里已添加订阅的自带分组名, 整个文件不含任何订阅链接,
+# 可直接通过 GitHub raw 链接添加。
+# SR_RULES_OUT 在 main 中定义输出路径。
+# ---------------------------------------------------------------------------
+
+# 适配层: 我们的底座/地区组 -> 订阅自带分组名
+# 名称取自主用订阅「赔钱小号」的 proxy-groups, 换订阅时改这里即可
+SR_SUB_GROUPS = {
+    "auto": "♻️自动选择",   # 机场自动测速组
+    "all": "🚀节点选择",     # 机场手动选择组
+    "us": "🇺🇸美国节点",
+    "jp": "🇯🇵日本节点",
+    "sg": "🇸🇬狮城节点",
+    "hk": "",              # 该订阅没有香港组, 留空兜底为自动最优
+    "tw": "",              # 该订阅没有台湾组, 留空兜底为自动最优
+}
+
+
+def build_sr_rules_conf():
+    adapter = {
+        "底座 · ♻️ 自动最优": ["select", SR_SUB_GROUPS["auto"], SR_SUB_GROUPS["all"]],
+        "底座 · 🎚️ 手动切换": ["select", SR_SUB_GROUPS["all"],
+                                "底座 · ♻️ 自动最优", "底座 · 🔌 国内直连"],
+        "底座 · 🔌 国内直连": ["select", "DIRECT"],
+        "地区 · 🇺🇸 美国节点": ["select", SR_SUB_GROUPS["us"], "底座 · ♻️ 自动最优"],
+        "地区 · 🇭🇰 香港节点": (["select", SR_SUB_GROUPS["hk"]] if SR_SUB_GROUPS["hk"] else ["select"])
+                                + ["底座 · ♻️ 自动最优"],
+        "地区 · 🇯🇵 日本节点": ["select", SR_SUB_GROUPS["jp"], "底座 · ♻️ 自动最优"],
+        "地区 · 🇸🇬 新加坡节点": ["select", SR_SUB_GROUPS["sg"], "底座 · ♻️ 自动最优"],
+        "地区 · 🇹🇼 台湾节点": (["select", SR_SUB_GROUPS["tw"]] if SR_SUB_GROUPS["tw"] else ["select"])
+                                + ["底座 · ♻️ 自动最优"],
+        "地区 · 🌍 全部节点": ["select", SR_SUB_GROUPS["all"], SR_SUB_GROUPS["auto"]],
+    }
+
+    group_lines = []
+    for g in groups:
+        name = g["name"]
+        if name in adapter:
+            group_lines.append("%s = %s" % (name, ", ".join(adapter[name])))
+        elif g.get("type") == "select" and "include-all-proxies" not in g:
+            group_lines.append("%s = select, %s" % (name, ", ".join(g.get("proxies", []))))
+        else:
+            raise RuntimeError("订阅引用版无法处理的组: %s" % g)
+
+    rule_lines = build_sr_rules()
+
+    sub_names = ", ".join(
+        v for k, v in sorted(SR_SUB_GROUPS.items()) if v)
+    out = []
+    out.append("""# Shadowrocket 订阅引用版配置 (由 clash-rules 仓库 scripts/generate.py 自动生成)
+# ============================================================
+# 用法(推荐): 仓库推到 GitHub 后, 小火箭 → 配置 → + → 添加本文件的 raw 链接。
+#   订阅节点用小火箭里已添加的订阅, 本文件不含任何订阅链接。
+# 适配: 本文件前 9 个策略组引用了订阅自带的分组名, 当前取自「赔钱小号」:
+#   %s
+#   换订阅/分组名不同时, 在小火箭配置编辑器里改这 9 行的分组名即可。
+# 兜底: 若小火箭版本较老、载入时提示策略不存在(不解析订阅分组名),
+#   改用 python3 scripts/generate.py --sub <订阅链接> 生成的 local 版本。
+# ============================================================
+
+[General]
+dns-server = 223.5.5.5, 119.29.29.29, https://dns.alidns.com/dns-query, https://doh.pub/dns-query
+fallback-dns-server = https://dns.cloudflare.com/dns-query, https://dns.google/dns-query
+ipv6 = false
+""" % sub_names)
+    out.append("[Proxy Group]")
+    out.extend(group_lines)
+    out.append("")
+    out.append("[Rule]")
+    out.extend(rule_lines)
+    out.append("")
+    return "\n".join(out)
+
+
+# ---------------------------------------------------------------------------
 # 主流程
 # ---------------------------------------------------------------------------
 if __name__ == "__main__":
@@ -259,6 +335,13 @@ if __name__ == "__main__":
         f.write(conf)
     print("✅ 生成 %s (%d bytes, %d 组, %d 条规则)" % (
         SR_OUT, len(conf.encode("utf-8")), len(groups), len(rules)))
+
+    rules_conf = build_sr_rules_conf()
+    rules_path = os.path.join(ROOT, "shadowrocket", "rules.conf")
+    with open(rules_path, "w", encoding="utf-8") as f:
+        f.write(rules_conf)
+    print("✅ 生成 %s (订阅引用版, %d bytes, 可直接用 GitHub raw 链接添加)" % (
+        rules_path, len(rules_conf.encode("utf-8"))))
 
     if args.sub:
         local_path = os.path.join(ROOT, "shadowrocket", "shadowrocket.local.conf")
